@@ -136,15 +136,11 @@ footer{background:var(--pet);color:#cfe7ee;text-align:center;padding:18px;font-s
     </div>
     <div class="ctrl">
       <button class="btn y" id="bSignal">⚡ Signal senden</button>
+      <button class="btn" id="bNext" disabled>Weiter ▶</button>
       <button class="btn g" id="bStop" disabled>✋ Signal stoppen</button>
       <button class="btn g" id="bReset">↺ Neu starten</button>
-      <label class="speed">Zeitlupe:
-        <select id="speed" style="font:inherit;padding:6px;border-radius:10px;border:2px solid var(--lb)">
-          <option value="1000">1000-mal langsamer</option>
-          <option value="400" selected>400-mal langsamer</option>
-          <option value="150">150-mal langsamer</option>
-        </select></label>
     </div>
+    <p style="font-size:15px;color:var(--grey);margin:0 0 6px">Du bestimmst das Tempo: Lies den gelben Kasten und drücke dann auf <b>„Weiter“</b>. In echt dauert alles zusammen nur etwa 0,05 Sekunden – hier siehst du es in extremer Zeitlupe.</p>
     <div class="steps" id="steps"></div>
   </div>
   <div class="card">
@@ -234,7 +230,7 @@ const STEPS=[
  ['Lösen','ATP bindet – das Köpfchen lässt los.','wenige ms'],
  ['Spannen','Mit der Energie aus ATP richtet es sich auf.','wenige ms'],
  ['Sarkomere kürzer','Aktin gleitet an Myosin vorbei.','3 bis 6 ca. 25-mal'],
- ['Muskel kürzer','Alle Sarkomere zusammen ziehen am Knochen.','nach ca. 60–70 ms'],
+ ['Muskel kürzer','Alle Sarkomere zusammen ziehen am Knochen.','nach ca. 0,05 s'],
 ];
 const stepsEl=document.getElementById('steps');
 STEPS.forEach((s,i)=>{const d=document.createElement('div');d.className='step';d.id='st'+i;d.innerHTML=`<b>${i+1} ${s[0]}</b>${s[1]}<div class="t">${s[2]}</div>`;stepsEl.appendChild(d)});
@@ -287,79 +283,67 @@ function drawHead(h){let ang=0, len=22, attached=false;
   h.g.setAttribute('transform',`translate(${h.x},${h.y})`);
   h.neck.setAttribute('x2',dx);h.neck.setAttribute('y2',dy);
   h.ball.setAttribute('cx',dx);h.ball.setAttribute('cy',dy);h.atp.setAttribute('cx',dx);h.atp.setAttribute('cy',dy);
-  h.ball.setAttribute('fill',attached?'#B0241B':'#E8574D');
+  h.ball.setAttribute('fill',attached?'#B0241B':'#E8574D');h.ball.setAttribute('r',h.active?10:7);h.ball.setAttribute('stroke',h.active?'#E0A800':'#8E2A22');h.ball.setAttribute('stroke-width',h.active?4:2);h.neck.setAttribute('stroke-width',h.active?7:5);
   h.atp.setAttribute('opacity',h.phase==='released'||h.phase==='cocked'&&h.hasAtp?1:0);
 }
 heads.forEach(h=>{h.hasAtp=true;drawHead(h)});
 
-// Zustand
-let state='rest', realMs=0, strokes=0, atpUsed=0, last=null, tick=0, caLevel=0, sitesOpen=false;
-const say=t=>document.getElementById('say').innerHTML=t;
+// ---------- Ablauf Schritt für Schritt ----------
+let stage='rest', realMs=0, strokes=0, atpUsed=0, caOn=false, sitesOpen=false, auto=null, relaxing=false, rot=0;
+const $=id=>document.getElementById(id);
+const say=t=>$('say').innerHTML=t;
 const fmt=n=>n.toFixed(2).replace('.',',');
-function meters(){document.getElementById('mTime').textContent=Math.round(realMs)+' ms';
-  document.getElementById('mLen').textContent=fmt(L)+' µm';document.getElementById('mStrokes').textContent=strokes;
-  document.getElementById('mAtp').textContent=atpUsed}
+function meters(){$('mTime').textContent=(realMs<10?realMs.toFixed(0):Math.round(realMs))+' ms';$('mLen').textContent=fmt(L)+' µm';$('mStrokes').textContent=strokes;$('mAtp').textContent=atpUsed}
 function setSites(open){sitesOpen=open;acts.forEach(a=>a.sites.forEach(s=>s.setAttribute('fill',open?'#FFD84D':'#5B6B70')))}
-
-const STROKE_MS=2;   // alle 2 ms echter Zeit ein Ruderschlag je Seite (Staffel vieler Köpfchen)
-let nextStroke=0, cycleIdx=0, phaseLog='';
-function step(now){
-  if(last===null)last=now; const dtScreen=now-last; last=now;
-  const slow=+document.getElementById('speed').value;
-  const dt=dtScreen/slow; // echte ms
-  if(state!=='rest'&&state!=='done'&&state!=='relaxed') realMs+=dt;
-  const atpOK=document.getElementById('tAtp').checked, caOK=document.getElementById('tCa').checked;
-  // Calcium-Anzeige
-  const caTarget=(state==='contract'||state==='latency'||state==='full'||state==='rigor')&&caOK?1:0;
-  caLevel+= (caTarget-caLevel)*Math.min(1,dt/1.5);
-  cas.forEach((c,i)=>c.setAttribute('opacity',(caLevel*(0.5+0.5*Math.sin(now/300+i))).toFixed(2)));
-  if(state==='signal'){ if(realMs>=1){ if(!caOK){state='nothing';say('<b>Signal kommt nicht an</b> – es wird kein Calcium frei. Die Bindestellen am Aktin bleiben verdeckt (grau). Kein Köpfchen kann andocken. Der Muskel bleibt schlaff – wie bei <b>Botox</b>.');mark(-1);document.getElementById('bStop').disabled=true;}
-      else {state='latency';mark(1);say('<b>Schritt 2 – Calcium wird frei</b> (gelbe Punkte). Es macht die Bindestellen am Aktin frei: Sie leuchten jetzt gelb.');}}}
-  else if(state==='latency'){ if(caLevel>0.5&&!sitesOpen)setSites(true); if(realMs>=3){state='contract';nextStroke=realMs;mark(2);say('<b>Schritt 3 – Andocken.</b> Die gespannten Köpfchen binden ans Aktin.');}}
-  else if(state==='contract'){
-    if(realMs>=nextStroke){nextStroke+=STROKE_MS; doCycle(atpOK);}
-  }
-  else if(state==='relax'){ // Calcium wird zurückgepumpt, Gegenspieler dehnt
-    if(sitesOpen&&caLevel<0.4)setSites(false);
-    heads.forEach(h=>{if(h.phase!=='cocked'){h.phase='cocked';h.hasAtp=true;drawHead(h)}});
-    if(L<2.5){L=Math.min(2.5,L+dt*0.004);layout();}
-    arrowL.textContent='← Gegenspieler dehnt den Muskel wieder →';arrowL.setAttribute('x',300);
-    if(L>=2.5){state='relaxed';arrowL.textContent='';say('<b>Entspannt.</b> Das Sarkomer ist wieder 2,5 µm lang – gedehnt vom Gegenspieler. Drück noch einmal auf „Signal senden“!');clearSteps();document.getElementById('bSignal').disabled=false}
-  }
-  meters(); requestAnimationFrame(step);
+function group(){return heads.filter(h=>h.offset===rot%12)}
+function setPhase(g,p){heads.forEach(h=>{if(h.active&&!g.includes(h)){h.active=false;drawHead(h)}});g.forEach(h=>{h.phase=p;h.active=g.length<heads.length;drawHead(h)})}
+function buttons(sig,next,stop){$('bSignal').disabled=!sig;$('bNext').disabled=!next;$('bStop').disabled=!stop}
+// Calcium-Punkte sanft blinken lassen
+(function anim(now){cas.forEach((c,i)=>c.setAttribute('opacity',caOn?(0.55+0.45*Math.sin(now/300+i)).toFixed(2):0));
+  if(relaxing&&L<2.5){L=Math.min(2.5,L+0.004);layout();meters();if(L>=2.5){relaxing=false;arrowL.textContent='';say('<b>Entspannt.</b> Das Sarkomer ist wieder 2,5 µm lang – gedehnt vom Gegenspieler. Drück noch einmal auf „Signal senden“!');clearSteps();buttons(true,false,false)}}
+  requestAnimationFrame(anim)})(0);
+const ATP=()=>$('tAtp').checked, CA=()=>$('tCa').checked;
+function next(){
+  if(stage==='s1'){ if(!CA()){stage='end';mark(-1);say('<b>Das Signal kommt nicht an</b> – deshalb wird <b>kein Calcium</b> frei. Die Bindestellen am Aktin bleiben verdeckt (grau). Kein Köpfchen kann andocken, der Muskel bleibt schlaff. So wirkt <b>Botox</b>. (Schalter in Kapitel 4 wieder einschalten und neu starten.)');buttons(false,false,false);return}
+    stage='s2';realMs=2;caOn=true;setSites(true);mark(1);
+    say('<b>Schritt 2 – Calcium wird frei.</b> Aus einem Speicher in der Muskelfaser strömt Calcium (die gelben Punkte). Es macht die <b>Bindestellen</b> am Aktin frei – sie leuchten jetzt gelb. Vorher waren sie grau und verdeckt.<br><i>Echte Zeit: ca. 2 ms nach dem Signal.</i>');}
+  else if(stage==='s2'){stage='s3';realMs=3;const g=group();setPhase(g,'attached');mark(2);
+    say('<b>Schritt 3 – Andocken.</b> Die gespannten Myosinköpfchen (gelb umrandet) binden an die freien Bindestellen am Aktin. Jetzt sind Aktin und Myosin verbunden.<br><i>Echte Zeit: ca. 3 ms.</i>');}
+  else if(stage==='s3'){stage='s4';realMs=4;const g=group();setPhase(g,'stroke');L=Math.max(2.0,L-0.02);layout();strokes++;mark(3);
+    say('<b>Schritt 4 – Ruderschlag.</b> Die angedockten Köpfchen kippen zur Mitte und ziehen das Aktin ein winziges Stück mit – etwa 0,01 µm. Schau auf die Sarkomerlänge: Sie ist kleiner geworden. Die Fäden selbst sind gleich lang geblieben!');}
+  else if(stage==='s4'){const g=group();
+    if(!ATP()){stage='end';setPhase(heads,'rigor');mark(4);say('<b>Kein ATP!</b> Die Köpfchen haben gezogen – aber ohne ATP können sie das Aktin <b>nicht loslassen</b>. Jetzt docken alle Köpfchen an und bleiben verhakt: Der Muskel wird steif. Das ist die <b>Totenstarre</b>. (Schalter in Kapitel 4 wieder einschalten und neu starten.)');buttons(false,false,false);return}
+    stage='s5';realMs=5;g.forEach(h=>h.hasAtp=true);setPhase(g,'released');atpUsed+=g.length;mark(4);
+    say('<b>Schritt 5 – Lösen.</b> An jedes Köpfchen bindet ein ATP (gelber Punkt). Dadurch lässt das Köpfchen das Aktin los. Keine Sorge: Andere Köpfchen halten das Aktin in dieser Zeit fest, es rutscht nicht zurück.');}
+  else if(stage==='s5'){stage='s6';realMs=6;const g=group();g.forEach(h=>h.hasAtp=false);setPhase(g,'cocked');mark(5);
+    say('<b>Schritt 6 – Spannen.</b> Mit der Energie aus dem ATP richtet sich das Köpfchen wieder auf – wie eine Feder, die gespannt wird. Jetzt ist es bereit für den nächsten Ruderschlag, ein Stück weiter vorne.<br><b>Damit ist eine Runde geschafft.</b> Drück auf „Weiter“, um die nächsten Runden zu sehen.');}
+  else if(stage==='s6'){stage='loop';mark(2);rot++;
+    say('<b>↺ Die Schritte 3 bis 6 wiederholen sich.</b> Immer andere Köpfchen docken an, ziehen, lassen los und spannen sich neu – wie eine Staffel. Jeder Ruderschlag zieht das Aktin nur 0,01 µm weiter. Zähl unten mit: Bis das Sarkomer 2,0 µm kurz ist, braucht es etwa <b>25 Ruderschläge</b>.');
+    buttons(false,false,true); runLoop();}
+  else if(stage==='full'){stage='hold';buttons(false,false,true);}
+  meters();
 }
-// Ein Ruderschlag-Zyklus: ein Köpfchen je Seite und Reihe durchläuft Andocken → Ruderschlag → Lösen → Spannen
-function doCycle(atpOK){
-  const group=heads.filter(h=>h.offset===cycleIdx%12); cycleIdx++;
-  const sub=['attached','stroke','released','cocked'];
-  group.forEach(h=>{h.phase='attached';drawHead(h)});
-  mark(2);
-  setTimeout(()=>{group.forEach(h=>{h.phase='stroke';drawHead(h)}); mark(3);
-    if(L>2.0){L=Math.max(2.0,L-0.02);layout();strokes++;}
-    say('<b>Schritt 4 – Ruderschlag.</b> Die Köpfchen kippen und ziehen das Aktin ein winziges Stück (0,01 µm) zur Mitte. Die Fäden selbst bleiben gleich lang!');
-    if(!atpOK){group.forEach(h=>{h.phase='rigor';drawHead(h)});rigorCheck();return}
-    setTimeout(()=>{group.forEach(h=>{h.phase='released';h.hasAtp=true;drawHead(h)});atpUsed+=group.length;mark(4);
-      say('<b>Schritt 5 – Lösen.</b> Ein ATP (gelber Punkt) bindet an das Köpfchen – es lässt das Aktin los. Andere Köpfchen halten das Aktin solange fest.');
-      setTimeout(()=>{group.forEach(h=>{h.phase='cocked';h.hasAtp=false;drawHead(h)});mark(5);
-        say('<b>Schritt 6 – Spannen.</b> Mit der Energie aus dem ATP richtet sich das Köpfchen wieder auf – bereit für den nächsten Schlag. ↺ Weiter mit Schritt 3!');
-        if(L<=2.0&&state==='contract'){state='full';mark(7);say('<b>Schritt 7 und 8 – geschafft!</b> Nach etwa 25 Ruderschlägen pro Seite ist das Sarkomer 2,0 µm lang. Alle Sarkomere zusammen: Der Muskel ist kürzer und zieht am Knochen. Solange das Signal bleibt, halten die Köpfchen die Kraft. Drück „Signal stoppen“.');}
-      },gap()*0.9)},gap()*0.9)},gap()*0.9);
-}
-function gap(){return +document.getElementById('speed').value*STROKE_MS*0.33}
-let rigorShown=false;
-function rigorCheck(){ if(!rigorShown){rigorShown=true;state='rigor';mark(4);say('<b>Kein ATP!</b> Die Köpfchen haben gezogen – aber ohne ATP können sie das Aktin <b>nicht loslassen</b>. Alle bleiben verhakt: Der Muskel wird steif. Das ist die <b>Totenstarre</b>.');document.getElementById('bStop').disabled=true;
-  setTimeout(()=>{heads.forEach(h=>{h.phase='rigor';drawHead(h)})},400);}}
-document.getElementById('bSignal').onclick=()=>{ if(state==='rigor'||state==='nothing')reset();
-  state='signal';realMs=0;strokes=0;atpUsed=0;rigorShown=false;clearSteps();mark(0);
-  say('<b>Schritt 1 – Signal!</b> Ein Nervensignal erreicht die Muskelfaser. In echt dauert der ganze Weg vom Rückenmark bis hierher nur etwa 5 ms.');
-  document.getElementById('bSignal').disabled=true;document.getElementById('bStop').disabled=false};
-document.getElementById('bStop').onclick=()=>{state='relax';document.getElementById('bStop').disabled=true;clearSteps();
-  say('<b>Signal endet.</b> Das Calcium wird (mit ATP) zurück in seinen Speicher gepumpt. Die Bindestellen werden wieder verdeckt (grau), die Köpfchen können nicht mehr andocken. Der Muskel erschlafft. Wieder lang zieht ihn sein <b>Gegenspieler</b>.')};
-function reset(){state='rest';L=2.5;layout();realMs=0;strokes=0;atpUsed=0;setSites(false);caLevel=0;arrowL.textContent='';heads.forEach(h=>{h.phase='cocked';h.hasAtp=false;drawHead(h)});clearSteps();
-  say('Alles ruhig: Der Muskel ist entspannt. Die Bindestellen am Aktin sind verdeckt, die Köpfchen sind gespannt und warten.');document.getElementById('bSignal').disabled=false;document.getElementById('bStop').disabled=true}
-document.getElementById('bReset').onclick=reset;
-['tAtp','tCa'].forEach(id=>document.getElementById(id).onchange=reset);
-reset();requestAnimationFrame(step);
+function runLoop(){let sub=0;const order=['attached','stroke','released','cocked'];
+  auto=setInterval(()=>{const g=group();const p=order[sub];
+    if(p==='stroke'){L=Math.max(2.0,L-0.02);layout();strokes++;realMs+=2;}
+    if(p==='released'){g.forEach(h=>h.hasAtp=true);atpUsed+=g.length}
+    if(p==='cocked'){g.forEach(h=>h.hasAtp=false)}
+    setPhase(g,p);mark(2+sub);meters();
+    sub++; if(sub===4){sub=0;rot++; if(L<=2.0){clearInterval(auto);auto=null;stage='full';mark(7);realMs=Math.max(realMs,55);meters();
+      say('<b>Schritt 7 und 8 – geschafft!</b> Nach etwa 25 Ruderschlägen ist das Sarkomer nur noch 2,0 µm lang. Alle Sarkomere im Muskel verkürzen sich gleichzeitig – so wird der ganze <b>Muskel kürzer</b> und zieht am Knochen.<br><i>Echte Zeit: nur etwa 0,05 Sekunden!</i> Solange das Signal bleibt, halten die Köpfchen die Kraft. Drück auf „Signal stoppen“.');buttons(false,false,true)}}
+  },200);}
+$('bSignal').onclick=()=>{reset();stage='s1';realMs=0;mark(0);
+  say('<b>Schritt 1 – Signal!</b> Ein Nervensignal vom Rückenmark erreicht die Muskelfaser. Es ist sehr schnell: bis zu 100 m/s. Vom Rückenmark bis zum Bizeps braucht es nur etwa 5 ms.<br>Noch passiert im Sarkomer nichts. Drück auf <b>„Weiter“</b>.');
+  buttons(false,true,true);meters()};
+$('bNext').onclick=next;
+$('bStop').onclick=()=>{if(auto){clearInterval(auto);auto=null}stage='relax';caOn=false;setSites(false);setPhase(heads,'cocked');clearSteps();buttons(false,false,false);
+  say('<b>Signal endet.</b> Das Calcium wird (mit ATP) zurück in seinen Speicher gepumpt – die gelben Punkte verschwinden. Die Bindestellen werden wieder verdeckt (grau), kein Köpfchen kann mehr andocken. Der Muskel erschlafft. Wieder lang zieht ihn sein <b>Gegenspieler</b>.');
+  arrowL.textContent='← Der Gegenspieler zieht den Muskel wieder lang →';arrowL.setAttribute('x',270);setTimeout(()=>{relaxing=true},1500)};
+function reset(){if(auto){clearInterval(auto);auto=null}stage='rest';relaxing=false;L=2.5;layout();realMs=0;strokes=0;atpUsed=0;rot=0;setSites(false);caOn=false;arrowL.textContent='';heads.forEach(h=>{h.phase='cocked';h.hasAtp=false;h.active=false;drawHead(h)});clearSteps();meters();
+  say('Alles ruhig: Der Muskel ist entspannt. Die Bindestellen am Aktin sind verdeckt (grau), die Köpfchen sind gespannt und warten. Drück auf <b>„Signal senden“</b>.');buttons(true,false,false)}
+$('bReset').onclick=reset;
+['tAtp','tCa'].forEach(id=>$(id).onchange=reset);
+reset();
 
 // ---------- Zeitleiste ----------
 (function(){const tl=document.getElementById('tl');const total=220;const X=v=>v/total*100;
